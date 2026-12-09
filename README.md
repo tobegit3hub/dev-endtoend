@@ -11,6 +11,12 @@ The end-to-end and separated steps for development.
 | [dev-pr](skills/dev-pr/SKILL.md) | 创建 PR + code review → 评论 review 报告到 PR |
 | [dev-endtoend](skills/dev-endtoend/SKILL.md) | 依次执行以上三步，默认每阶段人工确认，`全自动` 跳过确认 |
 
+## 演示视频
+
+[![dev-endtoend 介绍视频](videos/poster.png)](videos/dev-endtoend-intro.mp4)
+
+38 秒看懂整条流水线（[下载 MP4](videos/dev-endtoend-intro.mp4)）。视频由 [`videos/make_intro.py`](videos/make_intro.py) 程序化生成，可复现，重新渲染见 [videos/README.md](videos/README.md)。
+
 ## 使用
 
 把 `skills/` 下的目录安装到所用 Agent 的 skills 目录，然后在仓库内对话：

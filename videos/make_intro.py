@@ -27,7 +27,10 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 # ---------------------------------------------------------------- geometry --
 W, H = 1920, 1080
 FPS = 30
-DURATION = 38.0
+# Scene timing is authored against a 38s "design timeline"; the shipped cut is
+# shorter, which scales the whole timeline (faster, nothing dropped).
+DESIGN_TOTAL = 38.0
+DURATION = 28.5
 
 # ------------------------------------------------------------------ palette --
 BG_TOP = (10, 14, 29)
@@ -93,9 +96,6 @@ def lerp_rgb(a, b, k):
 
 
 # -------------------------------------------------------------------- text --
-_meas = ImageDraw.Draw(Image.new("RGB", (8, 8)))
-
-
 def text_width(s: str, f, tracking: float = 0.0) -> float:
     if not s:
         return 0.0
@@ -167,7 +167,7 @@ def chip(canvas, cx, cy, w, h, radius=18, fill=None, outline=None, width=2, alph
     d.rounded_rectangle(
         box,
         radius=radius,
-        fill=(fill + (int(fill and a),)) if fill else None,
+        fill=(fill + (a,)) if fill else None,
         outline=(outline + (a,)) if outline else None,
         width=width,
     )
@@ -484,30 +484,42 @@ SCENES = [
     (3.5, 9.0, scene_pain),
     (9.0, 26.0, scene_pipeline),
     (26.0, 33.0, scene_terminal),
-    (33.0, DURATION, scene_outro),
+    (33.0, DESIGN_TOTAL, scene_outro),
 ]
 
 
-def scene_alpha(t: float, start: float, end: float) -> float:
+def scale_timeline(total: float):
+    """Map the design timeline onto [0, total].
+
+    Every scene keeps its share of the runtime, so a shorter total plays the
+    same content faster instead of dropping scenes. Returns the rescaled
+    windows plus the local-time speed factor (design seconds per real second).
+    """
+    k = total / DESIGN_TOTAL
+    return [(s * k, e * k) for s, e, _ in SCENES], 1.0 / k
+
+
+def scene_alpha(t: float, start: float, end: float, total: float = DURATION) -> float:
     if not (start <= t < end):
         return 0.0
     fin = 0.45 if start > 0 else 0.01
-    fout = 0.45 if end < DURATION - 0.01 else 0.01
+    fout = 0.45 if end < total - 0.01 else 0.01
     return min(smoothstep(seg(t, start, start + fin)), 1 - smoothstep(seg(t, end - fout, end)))
 
 
-def render_frame(t: float) -> Image.Image:
+def render_frame(t: float, total: float = DURATION) -> Image.Image:
     canvas = BG.copy()
     draw_backdrop(canvas, t)
-    for start, end, fn in SCENES:
-        a = scene_alpha(t, start, end)
+    windows, speed = scale_timeline(total)
+    for (_, _, fn), (start, end) in zip(SCENES, windows):
+        a = scene_alpha(t, start, end, total)
         if a > 0.004:
-            fn(canvas, t - start, a)
+            fn(canvas, (t - start) * speed, a)
 
     if t < 0.6:  # fade up from black
         canvas = Image.blend(Image.new("RGBA", (W, H), (0, 0, 0, 255)), canvas, smoothstep(seg(t, 0, 0.6)))
-    if t > DURATION - 0.7:  # fade out
-        k = smoothstep(seg(t, DURATION - 0.7, DURATION))
+    if t > total - 0.7:  # fade out
+        k = smoothstep(seg(t, total - 0.7, total))
         canvas = Image.blend(canvas, Image.new("RGBA", (W, H), (0, 0, 0, 255)), k)
     return canvas.convert("RGB")
 
@@ -527,7 +539,7 @@ def encode(out: Path, fps: int, crf: int, duration: float):
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     try:
         for i in range(total):
-            frame = render_frame(i / fps)
+            frame = render_frame(i / fps, duration)
             proc.stdin.write(frame.tobytes())
             if i % 60 == 0:
                 print(f"  frame {i}/{total}", file=sys.stderr, flush=True)
@@ -544,10 +556,12 @@ def main():
     ap = argparse.ArgumentParser(description="Render the dev-endtoend intro video")
     ap.add_argument("--out", type=Path, default=Path(__file__).with_name("dev-endtoend-intro.mp4"))
     ap.add_argument("--poster", type=Path, default=Path(__file__).with_name("poster.png"))
-    ap.add_argument("--poster-time", type=float, default=2.9)
+    ap.add_argument("--poster-time", type=float, default=2.2,
+                    help="seconds into the rendered video")
     ap.add_argument("--fps", type=int, default=FPS)
     ap.add_argument("--crf", type=int, default=24)
-    ap.add_argument("--duration", type=float, default=DURATION)
+    ap.add_argument("--duration", type=float, default=DURATION,
+                    help="total seconds; the design timeline is rescaled to fit")
     ap.add_argument("--at", default=None, help="comma separated timestamps to dump as PNG stills")
     ap.add_argument("--frames-dir", type=Path, default=Path("/tmp/dev-endtoend-frames"))
     ap.add_argument("--skip-video", action="store_true")
@@ -557,7 +571,7 @@ def main():
         args.frames_dir.mkdir(parents=True, exist_ok=True)
         for raw in args.at.split(","):
             t = float(raw)
-            render_frame(t).save(args.frames_dir / f"frame-{t:06.2f}.png")
+            render_frame(t, args.duration).save(args.frames_dir / f"frame-{t:06.2f}.png")
             print(f"  still t={t}s -> {args.frames_dir}", file=sys.stderr)
         return
 
@@ -565,7 +579,7 @@ def main():
     if not args.skip_video:
         encode(args.out, args.fps, args.crf, args.duration)
     if args.poster:
-        render_frame(args.poster_time).resize((1600, 900), Image.LANCZOS).save(
+        render_frame(args.poster_time, args.duration).resize((1600, 900), Image.LANCZOS).save(
             args.poster, optimize=True)
         print(f"  wrote {args.poster} ({args.poster.stat().st_size / 1e3:.0f} kB)", file=sys.stderr)
 
